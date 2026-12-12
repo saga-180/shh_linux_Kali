@@ -6,19 +6,19 @@ A Bash utility for Termux/Linux that discovers a Kali machine on the local IPv4 
 
 Run in Termux:
 
-\`\`\`bash
+```bash
 curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/saga-180/shh_linux_Kali/main/install.sh | bash
-\`\`\`
+```
 
 The installer downloads the current client, validates its Bash syntax, backs up an existing installation, and replaces it atomically.
 
 ## Usage
 
-\`\`\`bash
+```bash
 linux
 linux --diagnose
 linux --help
-\`\`\`
+```
 
 ## Terminal compatibility
 
@@ -59,9 +59,9 @@ The Kali host key must already be trusted in the local known_hosts file under th
 
 On Termux, install missing discovery tools with:
 
-\`\`\`bash
+```bash
 pkg install openssh nmap python net-tools
-\`\`\`
+```
 
 ## Configuration
 
