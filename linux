@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+SSH_USER="${KALI_SSH_USER:-besho}"
+SSH_PORT="${KALI_SSH_PORT:-22}"
+EXPECTED_HOST="${KALI_EXPECTED_HOST:-kali}"
+HOST_ALIAS="${KALI_HOST_ALIAS:-kali-lan}"
+CONNECT_TIMEOUT="${KALI_CONNECT_TIMEOUT:-4}"
+need_install=()
+for cmd in ssh nmap ip python3; do command -v "$cmd" >/dev/null 2>&1 || need_install+=("$cmd"); done
+if (("${#need_install[@]}")); then
+  echo "Missing dependencies: ${need_install[*]}"
+  if command -v pkg >/dev/null 2>&1; then pkg update -y && pkg install -y openssh nmap iproute2 python
+  elif command -v apt-get >/dev/null 2>&1; then
+    if [[ "$EUID" -eq 0 ]]; then apt-get update && apt-get install -y openssh-client nmap iproute2 python3
+    elif command -v sudo >/dev/null 2>&1; then sudo apt-get update && sudo apt-get install -y openssh-client nmap iproute2 python3
+    else echo "Install as root: openssh-client nmap iproute2 python3" >&2; exit 1; fi
+  else echo "Unsupported package manager. Install ssh, nmap, ip, python3." >&2; exit 1; fi
+fi
+CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+CACHE_DIR="$CACHE_HOME/shh_linux_Kali"
+IP_FILE="$CACHE_DIR/known-kali-ips"
+mkdir -p "$CACHE_DIR"; chmod 700 "$CACHE_DIR"; touch "$IP_FILE"; chmod 600 "$IP_FILE"
+ssh_check() {
+  local ip="$1" host
+  host="$(ssh -4 -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout="$CONNECT_TIMEOUT" -o ConnectionAttempts=1 -o IPQoS=none -o StrictHostKeyChecking=yes -o HostKeyAlias="$HOST_ALIAS" "$SSH_USER@$ip" hostname 2>/dev/null)" || return 1
+  [[ "$host" == "$EXPECTED_HOST" ]]
+}
+remember_ip() {
+  local ip="$1" tmp
+  tmp="$(mktemp "$CACHE_DIR/ips.XXXXXX")"
+  { printf '%s\n' "$ip"; grep -Fxv "$ip" "$IP_FILE" 2>/dev/null || true; } > "$tmp"
+  chmod 600 "$tmp"; mv "$tmp" "$IP_FILE"
+}
+connect_ip() {
+  local ip="$1"
+  echo "Kali verified at $ip"; remember_ip "$ip"
+  echo "Opening SSH session..."
+  ssh -tt -4 -p "$SSH_PORT" -o IPQoS=none -o StrictHostKeyChecking=yes -o HostKeyAlias="$HOST_ALIAS" "$SSH_USER@$ip"
+}
+echo "Checking saved Kali addresses..."
+while IFS= read -r ip; do
+  [[ -n "$ip" ]] || continue
+  echo "Trying $ip..."
+  if ssh_check "$ip"; then connect_ip "$ip"; exit $?; fi
+done < "$IP_FILE"
+echo "No saved address responded. Discovering local IPv4 networks..."
+mapfile -t networks < <(ip -o -4 addr show scope global 2>/dev/null | python3 -c '
+import ipaddress, sys
+seen=set()
+for line in sys.stdin:
+    for item in line.split():
+        if "/" in item:
+            try:
+                net=ipaddress.ip_interface(item).network
+                if net.prefixlen < 32 and not net.network_address.is_loopback and not net.network_address.is_link_local:
+                    seen.add(str(net))
+            except ValueError: pass
+            break
+for net in sorted(seen): print(net)
+')
+if (("${#networks[@]}" == 0)); then echo "No active local IPv4 networks found." >&2; exit 1; fi
+found=""
+for network in "${networks[@]}"; do
+  echo "Scanning $network for SSH port $SSH_PORT..."
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] || continue
+    echo "Verifying $candidate..."
+    if ssh_check "$candidate"; then found="$candidate"; break; fi
+  done < <(nmap -n -p "$SSH_PORT" --open -oG - "$network" 2>/dev/null | awk -v p="$SSH_PORT" 'index($0, "Ports:") && index($0, p "/open/tcp") {print $2}')
+  [[ -n "$found" ]] && break
+done
+if [[ -z "$found" ]]; then echo "Kali was not found. Saved addresses were preserved."; exit 1; fi
+connect_ip "$found"
