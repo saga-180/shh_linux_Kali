@@ -1,32 +1,23 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-
 REPO_RAW="https://raw.githubusercontent.com/saga-180/shh_linux_Kali/main"
-if [[ -n "${PREFIX:-}" && -d "$PREFIX/bin" ]]; then
-  TARGET_DIR="$PREFIX/bin"
-else
-  TARGET_DIR="$HOME/.local/bin"
-fi
-
+if [[ -n "\${PREFIX:-}" && -d "$PREFIX/bin" ]]; then TARGET_DIR="$PREFIX/bin"; else TARGET_DIR="$HOME/.local/bin"; fi
+command -v bash >/dev/null 2>&1 || { echo "Bash is required." >&2; exit 1; }
+if command -v curl >/dev/null 2>&1; then FETCH=(curl -fsSL --proto '=https' --tlsv1.2)
+elif command -v wget >/dev/null 2>&1; then FETCH=(wget -q --https-only -O)
+else echo "Install curl or wget first." >&2; exit 1; fi
 mkdir -p "$TARGET_DIR"
-tmp="$(mktemp "${TMPDIR:-/tmp}/linux-kali.XXXXXX")"
-trap 'rm -f "$tmp"' EXIT
-
-url="$REPO_RAW/linux"
-if command -v curl >/dev/null 2>&1; then
-  curl -fsSL --proto '=https' --tlsv1.2 "$url" -o "$tmp"
-elif command -v wget >/dev/null 2>&1; then
-  wget -q --https-only "$url" -O "$tmp"
-else
-  echo "Install curl or wget, then run this installer again." >&2
-  exit 1
-fi
-
+tmp="$(mktemp "$TARGET_DIR/.linux.new.XXXXXX")"
+backup=""
+cleanup() { rm -f "$tmp"; }
+trap cleanup EXIT
+if [[ "\${FETCH[0]}" == "curl" ]]; then "\${FETCH[@]}" "$REPO_RAW/linux" -o "$tmp"
+else "\${FETCH[@]}" "$tmp" "$REPO_RAW/linux"; fi
 bash -n "$tmp"
-install -m 755 "$tmp" "$TARGET_DIR/linux"
-
-echo "Installed successfully: $TARGET_DIR/linux"
-if [[ "$TARGET_DIR" == "$HOME/.local/bin" && ":$PATH:" != *":$TARGET_DIR:"* ]]; then
-  echo "Add $TARGET_DIR to PATH to run 'linux' from any directory."
-fi
-echo "Run: linux"
+chmod 755 "$tmp"
+if [[ -e "$TARGET_DIR/linux" ]]; then backup="$TARGET_DIR/linux.backup.$(date +%Y%m%d-%H%M%S)"; cp -p "$TARGET_DIR/linux" "$backup"; fi
+mv -f "$tmp" "$TARGET_DIR/linux"
+trap - EXIT
+echo "Installed: $TARGET_DIR/linux"
+bash "$TARGET_DIR/linux" --diagnose
+if [[ -n "$backup" ]]; then echo "Previous version backed up to: $backup"; fi
