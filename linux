@@ -1,47 +1,76 @@
 #!/usr/bin/env bash
-# linux for Termux -> Kali SSH
-# Version: 2.0.0
+# linux: Termux/Linux client for discovering and opening a Kali SSH session.
+# Version: 2.1.0
 set -Eeuo pipefail
 
-VERSION="2.0.0"
-SSH_USER="${KALI_SSH_USER:-besho}"
-SSH_PORT="${KALI_SSH_PORT:-22}"
-EXPECTED_HOST="${KALI_EXPECTED_HOST:-kali}"
-HOST_ALIAS="${KALI_HOST_ALIAS:-kali-lan}"
-CONNECT_TIMEOUT="${KALI_CONNECT_TIMEOUT:-4}"
-TERM_TYPE="${TERM:-xterm-256color}"
-
-need_install=()
-for cmd in ssh nmap ifconfig python3; do
-  command -v "$cmd" >/dev/null 2>&1 || need_install+=("$cmd")
-done
-
-if (("${#need_install[@]}")); then
-  echo "Missing dependencies: ${need_install[*]}"
-  if command -v pkg >/dev/null 2>&1; then
-    pkg update -y && pkg install -y openssh nmap net-tools python
-  elif command -v apt-get >/dev/null 2>&1; then
-    if [[ "$EUID" -eq 0 ]]; then
-      apt-get update && apt-get install -y openssh-client nmap net-tools python3
-    elif command -v sudo >/dev/null 2>&1; then
-      sudo apt-get update && sudo apt-get install -y openssh-client nmap net-tools python3
-    else
-      echo "Install as root: openssh-client nmap net-tools python3" >&2
-      exit 1
-    fi
-  else
-    echo "Unsupported package manager. Install ssh, nmap, net-tools, and python3." >&2
-    exit 1
-  fi
-fi
-
-CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+VERSION="2.1.0"
+SSH_USER="\${KALI_SSH_USER:-besho}"
+SSH_PORT="\${KALI_SSH_PORT:-22}"
+EXPECTED_HOST="\${KALI_EXPECTED_HOST:-kali}"
+HOST_ALIAS="\${KALI_HOST_ALIAS:-kali-lan}"
+CONNECT_TIMEOUT="\${KALI_CONNECT_TIMEOUT:-5}"
+CACHE_HOME="\${XDG_CACHE_HOME:-$HOME/.cache}"
 CACHE_DIR="$CACHE_HOME/shh_linux_Kali"
 IP_FILE="$CACHE_DIR/known-kali-ips"
+
+log() { printf '[linux] %s\\n' "$*"; }
+die() { printf '[linux] ERROR: %s\\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+linux 2.1.0 - Termux to Kali SSH connector
+Usage: linux [--help|--diagnose]
+  linux             Discover Kali and open interactive SSH
+  linux --diagnose  Show local terminal and SSH diagnostics
+
+Configuration:
+  KALI_SSH_USER, KALI_SSH_PORT, KALI_EXPECTED_HOST,
+  KALI_HOST_ALIAS, KALI_CONNECT_TIMEOUT
+
+The tool never edits remote shell files, SSH keys, or known_hosts.
+EOF
+}
+
+diagnose() {
+  printf 'linux version: %s\\n' "$VERSION"
+  printf 'OS: %s\\n' "$(uname -s 2>/dev/null || printf unknown)"
+  printf 'Shell: %s\\n' "\${SHELL:-unknown}"
+  printf 'TERM: %s\\n' "\${TERM:-unset}"
+  printf 'PREFIX: %s\\n' "\${PREFIX:-unset}"
+  printf 'SSH: %s\\n' "$(ssh -V 2>&1 | head -n 1)"
+  printf 'SSH user/port: %s/%s\\n' "$SSH_USER" "$SSH_PORT"
+  printf 'Host alias: %s\\n' "$HOST_ALIAS"
+  printf 'Saved IP file: %s\\n' "$IP_FILE"
+  if [[ -f "$IP_FILE" ]]; then
+    printf '%s\\n' 'Saved addresses:'
+    sed 's/^/  /' "$IP_FILE"
+  else
+    printf '%s\\n' 'Saved addresses: none'
+  fi
+  printf 'Optional tools: nmap=%s ip=%s ifconfig=%s python3=%s\\n' \
+    "$(command -v nmap >/dev/null 2>&1 && echo yes || echo no)" \
+    "$(command -v ip >/dev/null 2>&1 && echo yes || echo no)" \
+    "$(command -v ifconfig >/dev/null 2>&1 && echo yes || echo no)" \
+    "$(command -v python3 >/dev/null 2>&1 && echo yes || echo no)"
+}
+
+case "\${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  --diagnose) diagnose; exit 0 ;;
+  "") ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+command -v ssh >/dev/null 2>&1 || die "OpenSSH client is missing. Install: pkg install openssh"
+
 mkdir -p "$CACHE_DIR"
 chmod 700 "$CACHE_DIR"
 touch "$IP_FILE"
 chmod 600 "$IP_FILE"
+
+if [[ -z "\${TERM:-}" || "$TERM" == "dumb" ]]; then
+  log "Warning: TERM is '\${TERM:-unset}'. Check Termux terminal settings."
+fi
 
 ssh_base=(
   -4 -p "$SSH_PORT"
@@ -50,129 +79,110 @@ ssh_base=(
   -o HostKeyAlias="$HOST_ALIAS"
   -o ConnectTimeout="$CONNECT_TIMEOUT"
   -o ConnectionAttempts=1
+  -o ServerAliveInterval=15
+  -o ServerAliveCountMax=2
 )
 
 ssh_check() {
   local ip="$1" host
-  host="$(ssh "${ssh_base[@]}" -o BatchMode=yes "$SSH_USER@$ip" hostname 2>/dev/null)" || return 1
+  host="$(ssh "\${ssh_base[@]}" -o BatchMode=yes "$SSH_USER@$ip" hostname 2>/dev/null)" || return 1
   [[ "$host" == "$EXPECTED_HOST" ]]
+}
+
+valid_ipv4() {
+  [[ "$1" =~ ^([0-9]{1,3}\\.){3}[0-9]{1,3}$ ]] || return 1
+  local IFS=. octet
+  read -r -a octets <<< "$1"
+  for octet in "\${octets[@]}"; do (( octet <= 255 )) || return 1; done
 }
 
 remember_ip() {
   local ip="$1" tmp
   tmp="$(mktemp "$CACHE_DIR/ips.XXXXXX")"
-  { printf '%s\n' "$ip"; grep -Fxv "$ip" "$IP_FILE" 2>/dev/null || true; } > "$tmp"
+  { printf '%s\\n' "$ip"; grep -Fxv "$ip" "$IP_FILE" 2>/dev/null || true; } > "$tmp"
   chmod 600 "$tmp"
-  mv "$tmp" "$IP_FILE"
-}
-
-install_remote_paste_fix() {
-  local ip="$1"
-  echo "Applying safe Zsh paste compatibility fix on verified Kali..."
-  if ! ssh "${ssh_base[@]}" -T "$SSH_USER@$ip" 'bash -s' <<'REMOTE'
-set -eu
-zshrc="${ZDOTDIR:-$HOME}/.zshrc"
-marker="# linux-termux-paste-fix-v2"
-mkdir -p "$(dirname "$zshrc")"
-touch "$zshrc"
-if ! grep -Fq "$marker" "$zshrc"; then
-  backup="${zshrc}.backup.linux-paste-$(date +%Y%m%d-%H%M%S)"
-  cp -p "$zshrc" "$backup"
-  cat >> "$zshrc" <<'ZSHFIX'
-
-# linux-termux-paste-fix-v2
-# Keep bracketed-paste mode disabled for Termux/SSH terminals that leak
-# the raw ESC[200~ and ESC[201~ markers into the Zsh command line.
-unset zle_bracketed_paste
-ZSHFIX
-  echo "Paste fix installed. Backup: $backup"
-else
-  echo "Paste fix already installed."
-fi
-REMOTE
-  then
-    echo "WARNING: Could not install the Zsh paste fix; continuing without changing the SSH connection." >&2
-  fi
+  mv -f "$tmp" "$IP_FILE"
 }
 
 connect_ip() {
   local ip="$1"
-  echo "Kali verified at $ip"
+  log "Kali verified at $ip"
   remember_ip "$ip"
-  install_remote_paste_fix "$ip"
-  echo "Opening SSH session (linux v$VERSION)..."
-  TERM="$TERM_TYPE" ssh -tt "${ssh_base[@]}" "$SSH_USER@$ip"
+  log "Opening interactive SSH; inheriting the actual Termux TERM."
+  log "No remote shell configuration will be modified."
+  # OpenSSH forwards TERM with the allocated PTY. Do not override it.
+  ssh -tt "\${ssh_base[@]}" "$SSH_USER@$ip"
 }
 
-echo "linux v$VERSION"
-echo "Checking saved Kali addresses..."
+log "linux v$VERSION"
+log "Checking saved Kali addresses..."
 while IFS= read -r ip; do
   [[ -n "$ip" ]] || continue
-  echo "Trying $ip..."
+  valid_ipv4 "$ip" || { log "Ignoring invalid saved address: $ip"; continue; }
+  log "Trying $ip..."
   if ssh_check "$ip"; then
     connect_ip "$ip"
     exit $?
   fi
 done < "$IP_FILE"
 
-echo "No saved address responded. Discovering local IPv4 networks..."
-mapfile -t networks < <(
-  ifconfig -a 2>/dev/null | python3 -c '
-import ipaddress, re, sys
-text = sys.stdin.read()
-seen = set()
-for line in text.splitlines():
-    match = re.search(r"\binet(?:\s+addr:|\s+)([0-9.]+(?:/[0-9]+)?)", line)
-    if not match:
-        continue
-    address = match.group(1)
-    mask_match = re.search(r"\b(?:netmask|Mask:)\s*(0x[0-9a-fA-F]+|[0-9.]+)", line)
-    try:
-        if "/" in address:
-            interface = ipaddress.ip_interface(address)
-        elif mask_match:
-            mask = mask_match.group(1)
-            if mask.lower().startswith("0x"):
-                mask = str(ipaddress.IPv4Address(int(mask, 16)))
-            interface = ipaddress.ip_interface(f"{address}/{mask}")
-        else:
-            continue
-        ip = interface.ip
-        network = interface.network
-        if (ip.is_loopback or ip.is_link_local or ip.is_multicast or
-                ip.is_unspecified or network.prefixlen == 32):
-            continue
-        seen.add(str(network))
-    except ValueError:
-        continue
-for network in sorted(seen):
-    print(network)
-'
-)
+command -v nmap >/dev/null 2>&1 || die "Nmap required for discovery. Install: pkg install nmap"
+command -v python3 >/dev/null 2>&1 || die "Python 3 required for discovery. Install: pkg install python"
 
-if (("${#networks[@]}" == 0)); then
-  echo "No active local IPv4 networks found through ifconfig." >&2
-  exit 1
+networks=()
+if command -v ip >/dev/null 2>&1; then
+  while IFS= read -r network; do [[ -n "$network" ]] && networks+=("$network"); done < <(
+    ip -o -4 addr show 2>/dev/null | python3 -c '
+import ipaddress,sys
+seen=set()
+for line in sys.stdin:
+    for field in line.split():
+        if "/" not in field: continue
+        try:
+            x=ipaddress.ip_interface(field)
+            if not x.ip.is_loopback and not x.ip.is_link_local and x.network.prefixlen < 32:
+                seen.add(str(x.network))
+        except ValueError: pass
+for x in sorted(seen): print(x)
+')
 fi
 
+if (("\${#networks[@]}" == 0)) && command -v ifconfig >/dev/null 2>&1; then
+  while IFS= read -r network; do [[ -n "$network" ]] && networks+=("$network"); done < <(
+    ifconfig -a 2>/dev/null | python3 -c '
+import ipaddress,re,sys
+seen=set()
+for line in sys.stdin:
+    m=re.search(r"\\binet(?:\\s+addr:|\\s+)([0-9.]+(?:/[0-9]+)?)",line)
+    if not m: continue
+    addr=m.group(1); mask=re.search(r"\\b(?:netmask|Mask:)\\s*(0x[0-9a-fA-F]+|[0-9.]+)",line)
+    try:
+        if "/" in addr: x=ipaddress.ip_interface(addr)
+        elif mask:
+            v=mask.group(1)
+            if v.lower().startswith("0x"): v=str(ipaddress.IPv4Address(int(v,16)))
+            x=ipaddress.ip_interface(f"{addr}/{v}")
+        else: continue
+        if not x.ip.is_loopback and not x.ip.is_link_local and x.network.prefixlen < 32:
+            seen.add(str(x.network))
+    except ValueError: pass
+for x in sorted(seen): print(x)
+')
+  fi
+
+(("\${#networks[@]}" > 0)) || die "No local IPv4 networks found."
+
 found=""
-for network in "${networks[@]}"; do
-  echo "Scanning $network for SSH port $SSH_PORT..."
+for network in "\${networks[@]}"; do
+  log "Scanning $network for TCP port $SSH_PORT..."
   while IFS= read -r candidate; do
     [[ -n "$candidate" ]] || continue
-    echo "Verifying $candidate..."
-    if ssh_check "$candidate"; then
-      found="$candidate"
-      break
-    fi
-  done < <(nmap -n -p "$SSH_PORT" --open -oG - "$network" 2>/dev/null |
-    awk -v p="$SSH_PORT" 'index($0, "Ports:") && index($0, p "/open/tcp") {print $2}')
+    log "Verifying $candidate..."
+    if ssh_check "$candidate"; then found="$candidate"; break; fi
+  done < <(nmap -n -T3 -p "$SSH_PORT" --open -oG - "$network" 2>/dev/null |
+    awk -v p="$SSH_PORT" 'index($0,"Ports:") && index($0,p "/open/tcp") {print $2}')
   [[ -n "$found" ]] && break
 done
 
-if [[ -z "$found" ]]; then
-  echo "Kali was not found. Saved addresses were preserved."
-  exit 1
-fi
-
+[[ -n "$found" ]] || die "Kali was not found. Saved addresses were preserved."
 connect_ip "$found"
