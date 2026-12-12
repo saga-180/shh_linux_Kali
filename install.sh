@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 REPO_RAW="https://raw.githubusercontent.com/saga-180/shh_linux_Kali/main"
-if [[ -n "${PREFIX:-}" && -d "$PREFIX/bin" ]]; then TARGET_DIR="$PREFIX/bin"; else TARGET_DIR="$HOME/.local/bin"; fi
+CURRENT_LINUX="$(command -v linux 2>/dev/null || true)"
+if [[ -n "$CURRENT_LINUX" && -f "$CURRENT_LINUX" && -w "$(dirname "$CURRENT_LINUX")" ]]; then
+  TARGET_DIR="$(dirname "$CURRENT_LINUX")"
+elif [[ -n "${PREFIX:-}" && -d "$PREFIX/bin" ]]; then
+  TARGET_DIR="$PREFIX/bin"
+else
+  TARGET_DIR="$HOME/.local/bin"
+fi
 command -v bash >/dev/null 2>&1 || { echo "Bash is required." >&2; exit 1; }
 if command -v curl >/dev/null 2>&1; then FETCH=(curl -fsSL --proto '=https' --tlsv1.2)
 elif command -v wget >/dev/null 2>&1; then FETCH=(wget -q --https-only -O)
