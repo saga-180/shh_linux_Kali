@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
+# linux for Termux -> Kali SSH
+# Version: 2.0.0
 set -Eeuo pipefail
 
+VERSION="2.0.0"
 SSH_USER="${KALI_SSH_USER:-besho}"
 SSH_PORT="${KALI_SSH_PORT:-22}"
 EXPECTED_HOST="${KALI_EXPECTED_HOST:-kali}"
 HOST_ALIAS="${KALI_HOST_ALIAS:-kali-lan}"
 CONNECT_TIMEOUT="${KALI_CONNECT_TIMEOUT:-4}"
+TERM_TYPE="${TERM:-xterm-256color}"
 
 need_install=()
 for cmd in ssh nmap ifconfig python3; do
@@ -26,7 +30,7 @@ if (("${#need_install[@]}")); then
       exit 1
     fi
   else
-    echo "Unsupported package manager. Install ssh, nmap, ifconfig (net-tools), and python3." >&2
+    echo "Unsupported package manager. Install ssh, nmap, net-tools, and python3." >&2
     exit 1
   fi
 fi
@@ -39,9 +43,18 @@ chmod 700 "$CACHE_DIR"
 touch "$IP_FILE"
 chmod 600 "$IP_FILE"
 
+ssh_base=(
+  -4 -p "$SSH_PORT"
+  -o IPQoS=none
+  -o StrictHostKeyChecking=yes
+  -o HostKeyAlias="$HOST_ALIAS"
+  -o ConnectTimeout="$CONNECT_TIMEOUT"
+  -o ConnectionAttempts=1
+)
+
 ssh_check() {
   local ip="$1" host
-  host="$(ssh -4 -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout="$CONNECT_TIMEOUT" -o ConnectionAttempts=1 -o IPQoS=none -o StrictHostKeyChecking=yes -o HostKeyAlias="$HOST_ALIAS" "$SSH_USER@$ip" hostname 2>/dev/null)" || return 1
+  host="$(ssh "${ssh_base[@]}" -o BatchMode=yes "$SSH_USER@$ip" hostname 2>/dev/null)" || return 1
   [[ "$host" == "$EXPECTED_HOST" ]]
 }
 
@@ -53,14 +66,45 @@ remember_ip() {
   mv "$tmp" "$IP_FILE"
 }
 
+install_remote_paste_fix() {
+  local ip="$1"
+  echo "Applying safe Zsh paste compatibility fix on verified Kali..."
+  if ! ssh "${ssh_base[@]}" -T "$SSH_USER@$ip" 'bash -s' <<'REMOTE'
+set -eu
+zshrc="${ZDOTDIR:-$HOME}/.zshrc"
+marker="# linux-termux-paste-fix-v2"
+mkdir -p "$(dirname "$zshrc")"
+touch "$zshrc"
+if ! grep -Fq "$marker" "$zshrc"; then
+  backup="${zshrc}.backup.linux-paste-$(date +%Y%m%d-%H%M%S)"
+  cp -p "$zshrc" "$backup"
+  cat >> "$zshrc" <<'ZSHFIX'
+
+# linux-termux-paste-fix-v2
+# Keep bracketed-paste mode disabled for Termux/SSH terminals that leak
+# the raw ESC[200~ and ESC[201~ markers into the Zsh command line.
+unset zle_bracketed_paste
+ZSHFIX
+  echo "Paste fix installed. Backup: $backup"
+else
+  echo "Paste fix already installed."
+fi
+REMOTE
+  then
+    echo "WARNING: Could not install the Zsh paste fix; continuing without changing the SSH connection." >&2
+  fi
+}
+
 connect_ip() {
   local ip="$1"
   echo "Kali verified at $ip"
   remember_ip "$ip"
-  echo "Opening SSH session..."
-  ssh -tt -4 -p "$SSH_PORT" -o IPQoS=none -o StrictHostKeyChecking=yes -o HostKeyAlias="$HOST_ALIAS" "$SSH_USER@$ip"
+  install_remote_paste_fix "$ip"
+  echo "Opening SSH session (linux v$VERSION)..."
+  TERM="$TERM_TYPE" ssh -tt "${ssh_base[@]}" "$SSH_USER@$ip"
 }
 
+echo "linux v$VERSION"
 echo "Checking saved Kali addresses..."
 while IFS= read -r ip; do
   [[ -n "$ip" ]] || continue
@@ -75,18 +119,14 @@ echo "No saved address responded. Discovering local IPv4 networks..."
 mapfile -t networks < <(
   ifconfig -a 2>/dev/null | python3 -c '
 import ipaddress, re, sys
-
 text = sys.stdin.read()
 seen = set()
-
 for line in text.splitlines():
     match = re.search(r"\binet(?:\s+addr:|\s+)([0-9.]+(?:/[0-9]+)?)", line)
     if not match:
         continue
-
     address = match.group(1)
     mask_match = re.search(r"\b(?:netmask|Mask:)\s*(0x[0-9a-fA-F]+|[0-9.]+)", line)
-
     try:
         if "/" in address:
             interface = ipaddress.ip_interface(address)
@@ -97,7 +137,6 @@ for line in text.splitlines():
             interface = ipaddress.ip_interface(f"{address}/{mask}")
         else:
             continue
-
         ip = interface.ip
         network = interface.network
         if (ip.is_loopback or ip.is_link_local or ip.is_multicast or
@@ -106,7 +145,6 @@ for line in text.splitlines():
         seen.add(str(network))
     except ValueError:
         continue
-
 for network in sorted(seen):
     print(network)
 '
@@ -127,7 +165,8 @@ for network in "${networks[@]}"; do
       found="$candidate"
       break
     fi
-  done < <(nmap -n -p "$SSH_PORT" --open -oG - "$network" 2>/dev/null | awk -v p="$SSH_PORT" 'index($0, "Ports:") && index($0, p "/open/tcp") {print $2}')
+  done < <(nmap -n -p "$SSH_PORT" --open -oG - "$network" 2>/dev/null |
+    awk -v p="$SSH_PORT" 'index($0, "Ports:") && index($0, p "/open/tcp") {print $2}')
   [[ -n "$found" ]] && break
 done
 
