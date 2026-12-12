@@ -4,12 +4,12 @@
 set -Eeuo pipefail
 
 VERSION="2.1.0"
-SSH_USER="\${KALI_SSH_USER:-besho}"
-SSH_PORT="\${KALI_SSH_PORT:-22}"
-EXPECTED_HOST="\${KALI_EXPECTED_HOST:-kali}"
-HOST_ALIAS="\${KALI_HOST_ALIAS:-kali-lan}"
-CONNECT_TIMEOUT="\${KALI_CONNECT_TIMEOUT:-5}"
-CACHE_HOME="\${XDG_CACHE_HOME:-$HOME/.cache}"
+SSH_USER="${KALI_SSH_USER:-besho}"
+SSH_PORT="${KALI_SSH_PORT:-22}"
+EXPECTED_HOST="${KALI_EXPECTED_HOST:-kali}"
+HOST_ALIAS="${KALI_HOST_ALIAS:-kali-lan}"
+CONNECT_TIMEOUT="${KALI_CONNECT_TIMEOUT:-5}"
+CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
 CACHE_DIR="$CACHE_HOME/shh_linux_Kali"
 IP_FILE="$CACHE_DIR/known-kali-ips"
 
@@ -34,9 +34,9 @@ EOF
 diagnose() {
   printf 'linux version: %s\n' "$VERSION"
   printf 'OS: %s\n' "$(uname -s 2>/dev/null || printf unknown)"
-  printf 'Shell: %s\n' "\${SHELL:-unknown}"
-  printf 'TERM: %s\n' "\${TERM:-unset}"
-  printf 'PREFIX: %s\n' "\${PREFIX:-unset}"
+  printf 'Shell: %s\n' "${SHELL:-unknown}"
+  printf 'TERM: %s\n' "${TERM:-unset}"
+  printf 'PREFIX: %s\n' "${PREFIX:-unset}"
   printf 'SSH: %s\n' "$(ssh -V 2>&1 | head -n 1)"
   printf 'SSH user/port: %s/%s\n' "$SSH_USER" "$SSH_PORT"
   printf 'Host alias: %s\n' "$HOST_ALIAS"
@@ -54,7 +54,7 @@ diagnose() {
     "$(command -v python3 >/dev/null 2>&1 && echo yes || echo no)"
 }
 
-case "\${1:-}" in
+case "${1:-}" in
   --help|-h) usage; exit 0 ;;
   --diagnose) diagnose; exit 0 ;;
   "") ;;
@@ -68,8 +68,8 @@ chmod 700 "$CACHE_DIR"
 touch "$IP_FILE"
 chmod 600 "$IP_FILE"
 
-if [[ -z "\${TERM:-}" || "$TERM" == "dumb" ]]; then
-  log "Warning: TERM is '\${TERM:-unset}'. Check Termux terminal settings."
+if [[ -z "${TERM:-}" || "$TERM" == "dumb" ]]; then
+  log "Warning: TERM is '${TERM:-unset}'. Check Termux terminal settings."
 fi
 
 ssh_base=(
@@ -85,7 +85,7 @@ ssh_base=(
 
 ssh_check() {
   local ip="$1" host
-  host="$(ssh "\${ssh_base[@]}" -o BatchMode=yes "$SSH_USER@$ip" hostname 2>/dev/null)" || return 1
+  host="$(ssh "${ssh_base[@]}" -o BatchMode=yes "$SSH_USER@$ip" hostname 2>/dev/null)" || return 1
   [[ "$host" == "$EXPECTED_HOST" ]]
 }
 
@@ -93,7 +93,7 @@ valid_ipv4() {
   [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
   local IFS=. octet
   read -r -a octets <<< "$1"
-  for octet in "\${octets[@]}"; do (( 10#$octet <= 255 )) || return 1; done
+  for octet in "${octets[@]}"; do (( 10#$octet <= 255 )) || return 1; done
 }
 
 remember_ip() {
@@ -111,7 +111,7 @@ connect_ip() {
   log "Opening interactive SSH; inheriting the actual Termux TERM."
   log "No remote shell configuration will be modified."
   # OpenSSH forwards TERM with the allocated PTY. Do not override it.
-  ssh -tt "\${ssh_base[@]}" "$SSH_USER@$ip"
+  ssh -tt "${ssh_base[@]}" "$SSH_USER@$ip"
 }
 
 log "linux v$VERSION"
@@ -147,7 +147,7 @@ for x in sorted(seen): print(x)
 ')
 fi
 
-if (("\${#networks[@]}" == 0)) && command -v ifconfig >/dev/null 2>&1; then
+if (("${#networks[@]}" == 0)) && command -v ifconfig >/dev/null 2>&1; then
   while IFS= read -r network; do [[ -n "$network" ]] && networks+=("$network"); done < <(
     ifconfig -a 2>/dev/null | python3 -c '
 import ipaddress,re,sys
@@ -170,10 +170,10 @@ for x in sorted(seen): print(x)
 ')
   fi
 
-(("\${#networks[@]}" > 0)) || die "No local IPv4 networks found."
+(("${#networks[@]}" > 0)) || die "No local IPv4 networks found."
 
 found=""
-for network in "\${networks[@]}"; do
+for network in "${networks[@]}"; do
   log "Scanning $network for TCP port $SSH_PORT..."
   while IFS= read -r candidate; do
     [[ -n "$candidate" ]] || continue
