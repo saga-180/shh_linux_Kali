@@ -13,8 +13,8 @@ CACHE_HOME="\${XDG_CACHE_HOME:-$HOME/.cache}"
 CACHE_DIR="$CACHE_HOME/shh_linux_Kali"
 IP_FILE="$CACHE_DIR/known-kali-ips"
 
-log() { printf '[linux] %s\\n' "$*"; }
-die() { printf '[linux] ERROR: %s\\n' "$*" >&2; exit 1; }
+log() { printf '[linux] %s\n' "$*"; }
+die() { printf '[linux] ERROR: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
@@ -32,22 +32,22 @@ EOF
 }
 
 diagnose() {
-  printf 'linux version: %s\\n' "$VERSION"
-  printf 'OS: %s\\n' "$(uname -s 2>/dev/null || printf unknown)"
-  printf 'Shell: %s\\n' "\${SHELL:-unknown}"
-  printf 'TERM: %s\\n' "\${TERM:-unset}"
-  printf 'PREFIX: %s\\n' "\${PREFIX:-unset}"
-  printf 'SSH: %s\\n' "$(ssh -V 2>&1 | head -n 1)"
-  printf 'SSH user/port: %s/%s\\n' "$SSH_USER" "$SSH_PORT"
-  printf 'Host alias: %s\\n' "$HOST_ALIAS"
-  printf 'Saved IP file: %s\\n' "$IP_FILE"
+  printf 'linux version: %s\n' "$VERSION"
+  printf 'OS: %s\n' "$(uname -s 2>/dev/null || printf unknown)"
+  printf 'Shell: %s\n' "\${SHELL:-unknown}"
+  printf 'TERM: %s\n' "\${TERM:-unset}"
+  printf 'PREFIX: %s\n' "\${PREFIX:-unset}"
+  printf 'SSH: %s\n' "$(ssh -V 2>&1 | head -n 1)"
+  printf 'SSH user/port: %s/%s\n' "$SSH_USER" "$SSH_PORT"
+  printf 'Host alias: %s\n' "$HOST_ALIAS"
+  printf 'Saved IP file: %s\n' "$IP_FILE"
   if [[ -f "$IP_FILE" ]]; then
-    printf '%s\\n' 'Saved addresses:'
+    printf '%s\n' 'Saved addresses:'
     sed 's/^/  /' "$IP_FILE"
   else
-    printf '%s\\n' 'Saved addresses: none'
+    printf '%s\n' 'Saved addresses: none'
   fi
-  printf 'Optional tools: nmap=%s ip=%s ifconfig=%s python3=%s\\n' \
+  printf 'Optional tools: nmap=%s ip=%s ifconfig=%s python3=%s\n' \
     "$(command -v nmap >/dev/null 2>&1 && echo yes || echo no)" \
     "$(command -v ip >/dev/null 2>&1 && echo yes || echo no)" \
     "$(command -v ifconfig >/dev/null 2>&1 && echo yes || echo no)" \
@@ -90,16 +90,16 @@ ssh_check() {
 }
 
 valid_ipv4() {
-  [[ "$1" =~ ^([0-9]{1,3}\\.){3}[0-9]{1,3}$ ]] || return 1
+  [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
   local IFS=. octet
   read -r -a octets <<< "$1"
-  for octet in "\${octets[@]}"; do (( octet <= 255 )) || return 1; done
+  for octet in "\${octets[@]}"; do (( 10#$octet <= 255 )) || return 1; done
 }
 
 remember_ip() {
   local ip="$1" tmp
   tmp="$(mktemp "$CACHE_DIR/ips.XXXXXX")"
-  { printf '%s\\n' "$ip"; grep -Fxv "$ip" "$IP_FILE" 2>/dev/null || true; } > "$tmp"
+  { printf '%s\n' "$ip"; grep -Fxv "$ip" "$IP_FILE" 2>/dev/null || true; } > "$tmp"
   chmod 600 "$tmp"
   mv -f "$tmp" "$IP_FILE"
 }
@@ -153,9 +153,9 @@ if (("\${#networks[@]}" == 0)) && command -v ifconfig >/dev/null 2>&1; then
 import ipaddress,re,sys
 seen=set()
 for line in sys.stdin:
-    m=re.search(r"\\binet(?:\\s+addr:|\\s+)([0-9.]+(?:/[0-9]+)?)",line)
+    m=re.search(r"\binet(?:\s+addr:|\s+)([0-9.]+(?:/[0-9]+)?)",line)
     if not m: continue
-    addr=m.group(1); mask=re.search(r"\\b(?:netmask|Mask:)\\s*(0x[0-9a-fA-F]+|[0-9.]+)",line)
+    addr=m.group(1); mask=re.search(r"\b(?:netmask|Mask:)\s*(0x[0-9a-fA-F]+|[0-9.]+)",line)
     try:
         if "/" in addr: x=ipaddress.ip_interface(addr)
         elif mask:
