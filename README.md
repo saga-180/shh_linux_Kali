@@ -3,25 +3,26 @@
 A Bash utility for Termux and desktop Linux that discovers a Kali machine on local IPv4 networks and opens an SSH session.
 
 ## Requirements
-SSH client, Nmap, iproute2 (ip), and Python 3. The linux command attempts to install missing dependencies using Termux pkg or Debian-family apt-get.
+SSH client, Nmap, ifconfig (net-tools), and Python 3. The linux command attempts to install missing dependencies using Termux pkg or Debian-family apt-get.
 
 ## Install
 This repository is private. Authenticate to GitHub on each device first. With GitHub CLI installed and authenticated:
 
-\`\`\`bash
+```bash
 gh repo clone saga-180/shh_linux_Kali
 cd shh_linux_Kali
 bash install.sh
-\`\`\`
+```
 
 Then run linux. On desktop Linux, ensure ~/.local/bin is in PATH.
 
 ## Discovery
 1. Tries all previously verified IP addresses, newest first.
-2. If none responds, discovers active global IPv4 networks using ip and scans them for the configured SSH port with Nmap.
-3. Verifies each candidate by running hostname over SSH; default expected hostname is kali.
-4. On success, moves that address to the front while preserving the other saved addresses.
-5. On failure, preserves the saved list.
+2. If none responds, reads IPv4 addresses and netmasks from ifconfig -a. This avoids relying on Netlink, which may be restricted in Termux.
+3. Scans each detected local IPv4 network for the configured SSH port with Nmap.
+4. Verifies each candidate by running hostname over SSH; default expected hostname is kali.
+5. On success, moves that address to the front while preserving the other saved addresses.
+6. On failure, preserves the saved list.
 
 Address list: ~/.cache/shh_linux_Kali/known-kali-ips (or XDG_CACHE_HOME).
 
